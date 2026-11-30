@@ -23,6 +23,10 @@ export interface RealityScanConfig {
   geoip_city_sha256: string;
   geoip_asn_url: string;
   geoip_asn_sha256: string;
+  ssh_user: string;
+  ssh_port: number;
+  ssh_private_key?: string;
+  ssh_key_set?: boolean;
 }
 
 export interface RealityScanGeoStatus {
@@ -33,12 +37,43 @@ export interface RealityScanGeoStatus {
   error?: string;
 }
 
+export interface RealityScanServerSummary {
+  id: number;
+  name: string;
+  address: string;
+  country?: string;
+  city?: string;
+}
+
+export interface RealityScanApplied {
+  sni: string;
+  addr: string;
+  port: number;
+  applied_at: string;
+  last_status?: string;
+  alert_key?: string;
+}
+
 export interface RealityScanServerConfig {
   server_id: number;
   enabled: boolean;
   auto_switch: boolean;
   score_margin: number;
   cooldown_hours: number;
+  result_order: string[];
+  custom_domains: string[];
+  applied?: RealityScanApplied;
+}
+
+export interface RealityScanApplyRequest {
+  server_id: number;
+  sni?: string;
+  addr?: string;
+  port?: number;
+  source?: string;
+  dial_host?: string;
+  ip?: string;
+  cert_domain?: string;
 }
 
 export interface RealityScanResult {
@@ -73,6 +108,13 @@ export interface RealityScanSwitch {
   reason: string;
 }
 
+export interface RealityScanLog {
+  time: string;
+  level: string;
+  server_id?: number;
+  message: string;
+}
+
 export interface RealityScanReport {
   running: boolean;
   started_at?: string;
@@ -87,6 +129,7 @@ export interface RealityScanReport {
   results: RealityScanResult[];
   switches: RealityScanSwitch[];
   edu_searches: RealityScanEduSearch[];
+  logs?: RealityScanLog[];
 }
 
 export interface RealityScanEduSearch {
@@ -96,10 +139,37 @@ export interface RealityScanEduSearch {
   error?: string;
 }
 
+export interface RealityScanCatalogEntry {
+  domain: string;
+  kind: string;
+  source: string;
+  ip?: string;
+  asn?: number;
+  as_org?: string;
+  country?: string;
+  region?: string;
+  city?: string;
+  tls?: string;
+  alpn?: string;
+  cert_domain?: string;
+  cert_issuer?: string;
+  cert_bytes?: number;
+  latency_ms?: number;
+  feasible: boolean;
+  score?: number;
+  error?: string;
+  first_seen: string;
+  last_probed?: string;
+  consecutive_fails: number;
+  server_ids?: number[];
+}
+
 export interface RealityScanView {
   config: RealityScanConfig;
   report: RealityScanReport;
+  catalog?: RealityScanCatalogEntry[];
   geoip?: RealityScanGeoStatus;
+  servers?: RealityScanServerSummary[];
 }
 
 export async function getRealityScan() {
@@ -117,9 +187,18 @@ export async function updateRealityScan(config: RealityScanConfig) {
   return data.data;
 }
 
-export async function runRealityScan() {
+export async function runRealityScan(serverId?: number) {
   const { data } = await request.post<{ data: RealityScanView }>(
-    `${prefix}/v1/admin/reality-scan/run`
+    `${prefix}/v1/admin/reality-scan/run`,
+    serverId ? { server_id: serverId } : {}
+  );
+  return data.data;
+}
+
+export async function applyRealityTarget(body: RealityScanApplyRequest) {
+  const { data } = await request.post<{ data: RealityScanView }>(
+    `${prefix}/v1/admin/reality-scan/apply`,
+    body
   );
   return data.data;
 }
