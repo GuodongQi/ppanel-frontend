@@ -64,6 +64,8 @@ const emptyConfig: RealityScanConfig = {
   threads: 8,
   timeout_seconds: 5,
   max_cert_bytes: 8192,
+  monitor_interval_minutes: 10,
+  monitor_jitter_seconds: 60,
   geoip_download: false,
   geoip_city_url: "",
   geoip_city_sha256: "",
@@ -450,6 +452,50 @@ export default function RealityScan() {
                     value={config.daily_time}
                   />
                 </Field>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field
+                    label={t(
+                      "schedule.monitorInterval",
+                      "Monitor interval, minutes"
+                    )}
+                  >
+                    <Input
+                      max={1440}
+                      min={1}
+                      onChange={(event) =>
+                        patch({
+                          monitor_interval_minutes: Number(event.target.value),
+                        })
+                      }
+                      type="number"
+                      value={config.monitor_interval_minutes}
+                    />
+                  </Field>
+                  <Field
+                    label={t(
+                      "schedule.monitorJitter",
+                      "Jitter per server, seconds"
+                    )}
+                  >
+                    <Input
+                      max={3600}
+                      min={0}
+                      onChange={(event) =>
+                        patch({
+                          monitor_jitter_seconds: Number(event.target.value),
+                        })
+                      }
+                      type="number"
+                      value={config.monitor_jitter_seconds}
+                    />
+                  </Field>
+                </div>
+                <p className="text-muted-foreground text-xs">
+                  {t(
+                    "schedule.monitorHint",
+                    "Each applied server is checked again after the interval, plus a random delay up to the jitter. That keeps the checks off the same second."
+                  )}
+                </p>
                 <div className="grid grid-cols-3 gap-3">
                   <Field label={t("switch.threads", "Threads")}>
                     <Input

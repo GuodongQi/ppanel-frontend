@@ -18,6 +18,8 @@ export interface RealityScanConfig {
   threads: number;
   timeout_seconds: number;
   max_cert_bytes: number;
+  monitor_interval_minutes: number;
+  monitor_jitter_seconds: number;
   geoip_download: boolean;
   geoip_city_url: string;
   geoip_city_sha256: string;
