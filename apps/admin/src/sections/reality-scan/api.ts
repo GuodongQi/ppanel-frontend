@@ -83,6 +83,7 @@ export interface RealityScanResult {
   origin: string;
   dial_host: string;
   source: string;
+  sources?: string[];
   port: number;
   tls?: string;
   alpn?: string;

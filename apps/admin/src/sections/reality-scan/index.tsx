@@ -165,6 +165,66 @@ const sourceNames: Record<string, string> = {
   server: "服务器",
 };
 
+const sourceOrder = [
+  "current",
+  "neighbor",
+  "edu",
+  "institution",
+  "catalog",
+  "candidate",
+  "seed",
+  "server",
+];
+
+function sourceRank(name: string) {
+  const index = sourceOrder.indexOf(name);
+  return index < 0 ? sourceOrder.length : index;
+}
+
+function sourceList(item: Pick<RealityScanResult, "source" | "sources">) {
+  const seen = new Set<string>();
+  const names: string[] = [];
+  for (const name of [...(item.sources ?? []), item.source]) {
+    const trimmed = name?.trim();
+    if (!trimmed || seen.has(trimmed)) {
+      continue;
+    }
+    seen.add(trimmed);
+    names.push(trimmed);
+  }
+  return names.sort(
+    (left, right) =>
+      sourceRank(left) - sourceRank(right) || left.localeCompare(right)
+  );
+}
+
+function mergeResults(results: RealityScanResult[]) {
+  const order: string[] = [];
+  const merged = new Map<string, RealityScanResult>();
+  for (const item of results) {
+    const key = resultKey(item).toLowerCase();
+    if (!key) {
+      continue;
+    }
+    const existing = merged.get(key);
+    if (!existing) {
+      order.push(key);
+      merged.set(key, { ...item, sources: sourceList(item) });
+      continue;
+    }
+    const sources = sourceList({
+      source: item.source,
+      sources: [...sourceList(existing), ...sourceList(item)],
+    });
+    const winner = item.score > existing.score ? item : existing;
+    merged.set(key, { ...winner, sources });
+  }
+  return order.flatMap((key) => {
+    const item = merged.get(key);
+    return item ? [item] : [];
+  });
+}
+
 function orderedResults(results: RealityScanResult[], order: string[]) {
   const rank = new Map(order.map((name, index) => [name.toLowerCase(), index]));
   return [...results].sort((left, right) => {
@@ -734,7 +794,10 @@ export default function RealityScan() {
           const serverLogs = allLogs.filter(
             (item) => !item.server_id || item.server_id === server.id
           );
-          const ranked = orderedResults(results, policy.result_order ?? []);
+          const ranked = orderedResults(
+            mergeResults(results),
+            policy.result_order ?? []
+          );
           return (
             <TabsContent key={server.id} value={`server-${server.id}`}>
               <div className="flex flex-col gap-4">
@@ -755,17 +818,19 @@ export default function RealityScan() {
                 <ResultTable
                   applyingKey={applyingKey}
                   empty={t("results.empty", "No scan yet")}
-                  onApply={(item) =>
-                    applyTarget(server.id, `${server.id}:${resultKey(item)}`, {
+                  onApply={(item) => {
+                    const domain = resultKey(item);
+                    applyTarget(server.id, `${server.id}:${domain}`, {
                       server_id: server.id,
                       source: item.source,
                       dial_host: item.dial_host,
                       ip: item.ip,
                       cert_domain: item.cert_domain,
                       port: item.port,
-                      sni: item.cert_domain || item.dial_host,
-                    })
-                  }
+                      sni: domain,
+                      addr: domain,
+                    });
+                  }}
                   onReorder={(from, to) => {
                     if (
                       from === to ||
@@ -1188,7 +1253,8 @@ function ResultTable({
           <TableBody>
             {results.map((item, index) => {
               const name = resultKey(item);
-              const key = `${item.dial_host}-${item.port}-${item.source}`;
+              const tags = sourceList(item);
+              const key = name || `${item.dial_host}-${item.port}`;
               const watching =
                 watched && name.toLowerCase() === watched.toLowerCase();
               return (
@@ -1256,12 +1322,13 @@ function ResultTable({
                   </TableCell>
                   <TableCell>{item.latency_ms ?? "—"} ms</TableCell>
                   <TableCell>
-                    <Badge variant="secondary">
-                      {t(
-                        `source.${item.source}`,
-                        sourceNames[item.source] ?? item.source
-                      )}
-                    </Badge>
+                    <div className="flex flex-wrap gap-1">
+                      {tags.map((source) => (
+                        <Badge key={source} variant="secondary">
+                          {t(`source.${source}`, sourceNames[source] ?? source)}
+                        </Badge>
+                      ))}
+                    </div>
                   </TableCell>
                   <TableCell>
                     <Button
