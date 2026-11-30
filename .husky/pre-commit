@@ -17,10 +17,13 @@ STAGED_HASH=$(git diff --cached | sha256sum | cut -d' ' -f1)
 STAGED_FILES=$(git diff --cached --name-only --diff-filter=ACMR)
 PARTIALLY_STAGED=$(git diff --name-only)
 
-# Stash unstaged changes to preserve working directory
-# --keep-index keeps staged changes in working tree
-git stash push --quiet --keep-index --message "pre-commit-stash" || true
-STASHED=$?
+# git stash drops MERGE_HEAD, so skip it during a merge or a clean worktree.
+if [ -n "$PARTIALLY_STAGED" ] && [ ! -f "$(git rev-parse --git-path MERGE_HEAD)" ]; then
+  git stash push --quiet --keep-index --message "pre-commit-stash" || true
+  STASHED=$?
+else
+  STASHED=1
+fi
 
 # Run formatter on the staged files
 bun x ultracite fix
