@@ -107,6 +107,7 @@ function hydrateConfig(view?: RealityScanView): RealityScanConfig {
         ...item,
         result_order: item.result_order ?? [],
         custom_domains: item.custom_domains ?? [],
+        unreachable_domains: item.unreachable_domains ?? [],
       },
     ])
   );
@@ -121,6 +122,7 @@ function hydrateConfig(view?: RealityScanView): RealityScanConfig {
         cooldown_hours: base.cooldown_hours || 12,
         result_order: [],
         custom_domains: [],
+        unreachable_domains: [],
       }
   );
   return { ...base, servers };
@@ -140,6 +142,7 @@ function serverPolicy(
       cooldown_hours: config.cooldown_hours,
       result_order: [],
       custom_domains: [],
+      unreachable_domains: [],
     }
   );
 }
@@ -306,6 +309,28 @@ export default function RealityScan() {
         )
       : [...base.servers, { ...serverPolicy(base, id), ...partial }];
     return { ...base, servers };
+  }
+
+  function setUnreachable(domain: string, blocked: boolean) {
+    const key = domain.trim().toLowerCase();
+    let next = draft ?? hydrated;
+    const targets = vless.length > 0 ? vless.map((item) => item.id) : [];
+    for (const id of targets) {
+      const current = serverPolicy(next, id);
+      const names = current.unreachable_domains ?? [];
+      const unreachable_domains = blocked
+        ? names.some((name) => name.trim().toLowerCase() === key)
+          ? names
+          : [...names, domain]
+        : names.filter((name) => name.trim().toLowerCase() !== key);
+      const result_order = blocked
+        ? (current.result_order ?? []).filter(
+            (name) => name.trim().toLowerCase() !== key
+          )
+        : current.result_order;
+      next = withServer(id, { unreachable_domains, result_order }, next);
+    }
+    return next;
   }
 
   async function persist(next: RealityScanConfig, message?: string) {
@@ -798,6 +823,14 @@ export default function RealityScan() {
             mergeResults(results),
             policy.result_order ?? []
           );
+          const blockedNames = new Set(
+            (policy.unreachable_domains ?? []).map((name) =>
+              name.trim().toLowerCase()
+            )
+          );
+          const usable = ranked.filter(
+            (item) => !blockedNames.has(resultKey(item).toLowerCase())
+          );
           return (
             <TabsContent key={server.id} value={`server-${server.id}`}>
               <div className="flex flex-col gap-4">
@@ -831,17 +864,31 @@ export default function RealityScan() {
                       addr: domain,
                     });
                   }}
+                  onMark={(item) => {
+                    const domain = resultKey(item);
+                    if (!domain || blockedNames.has(domain.toLowerCase())) {
+                      return;
+                    }
+                    const nextConfig = setUnreachable(domain, true);
+                    setDraft(nextConfig);
+                    persist(
+                      nextConfig,
+                      t("unreachable.saved", "已移到无法访问池")
+                    ).catch(() => {
+                      // persist already reports the failure.
+                    });
+                  }}
                   onReorder={(from, to) => {
                     if (
                       from === to ||
                       from < 0 ||
                       to < 0 ||
-                      from >= ranked.length ||
-                      to >= ranked.length
+                      from >= usable.length ||
+                      to >= usable.length
                     ) {
                       return;
                     }
-                    const next = [...ranked];
+                    const next = [...usable];
                     const [item] = next.splice(from, 1);
                     if (!item) {
                       return;
@@ -855,8 +902,24 @@ export default function RealityScan() {
                       // persist already reports the failure.
                     });
                   }}
-                  results={ranked}
+                  results={usable}
                   title={t("results.title", "Latest usable targets")}
+                  watched={policy.applied?.sni}
+                />
+
+                <UnreachablePool
+                  domains={policy.unreachable_domains ?? []}
+                  onRestore={(domain) => {
+                    const nextConfig = setUnreachable(domain, false);
+                    setDraft(nextConfig);
+                    persist(
+                      nextConfig,
+                      t("unreachable.restored", "已移回可用目标")
+                    ).catch(() => {
+                      // persist already reports the failure.
+                    });
+                  }}
+                  results={ranked}
                   watched={policy.applied?.sni}
                 />
 
@@ -1198,6 +1261,102 @@ function CatalogCard({ entries }: { entries: RealityScanCatalogEntry[] }) {
   );
 }
 
+function UnreachablePool({
+  domains,
+  results,
+  watched,
+  onRestore,
+}: {
+  domains: string[];
+  results: RealityScanResult[];
+  watched?: string;
+  onRestore: (domain: string) => void;
+}) {
+  const { t } = useTranslation("reality-scan");
+  const byName = new Map(
+    results.map((item) => [resultKey(item).toLowerCase(), item])
+  );
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>{t("unreachable.title", "无法访问池")}</CardTitle>
+        <CardDescription>
+          {t(
+            "unreachable.description",
+            "本地打开后确认国内打不开的域名放在这里。标记后会从所有服务器的可用目标里移走，也不会被自动切换选中。移回后可以重新排序和应用。"
+          )}
+        </CardDescription>
+      </CardHeader>
+      <CardContent>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("results.target", "目标")}</TableHead>
+              <TableHead>{t("results.source", "来源")}</TableHead>
+              <TableHead className="text-right">
+                {t("results.action", "操作")}
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {domains.map((domain) => {
+              const item = byName.get(domain.trim().toLowerCase());
+              const tags = sourceList(item ?? { source: "" });
+              const watching =
+                watched?.trim().toLowerCase() === domain.trim().toLowerCase();
+              return (
+                <TableRow key={domain}>
+                  <TableCell>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-medium">{domain}</span>
+                      <Badge variant="destructive">
+                        {t("unreachable.tag", "国内无法访问")}
+                      </Badge>
+                      {watching ? (
+                        <Badge>{t("results.watching", "监控中")}</Badge>
+                      ) : null}
+                    </div>
+                    {item?.ip ? (
+                      <div className="text-muted-foreground text-xs">
+                        {item.ip}:{item.port}
+                      </div>
+                    ) : null}
+                  </TableCell>
+                  <TableCell>
+                    <div className="flex flex-wrap gap-1">
+                      {tags.map((source) => (
+                        <Badge key={source} variant="secondary">
+                          {t(`source.${source}`, sourceNames[source] ?? source)}
+                        </Badge>
+                      ))}
+                    </div>
+                  </TableCell>
+                  <TableCell className="text-right">
+                    <Button
+                      onClick={() => onRestore(domain)}
+                      size="sm"
+                      variant="outline"
+                    >
+                      {t("unreachable.restore", "移回可用")}
+                    </Button>
+                  </TableCell>
+                </TableRow>
+              );
+            })}
+            {domains.length === 0 ? (
+              <TableRow>
+                <TableCell className="text-muted-foreground" colSpan={3}>
+                  {t("unreachable.empty", "还没有标记为国内无法访问的域名")}
+                </TableCell>
+              </TableRow>
+            ) : null}
+          </TableBody>
+        </Table>
+      </CardContent>
+    </Card>
+  );
+}
+
 function ResultTable({
   title,
   results,
@@ -1205,6 +1364,7 @@ function ResultTable({
   watched,
   applyingKey,
   onApply,
+  onMark,
   onReorder,
 }: {
   title: string;
@@ -1213,6 +1373,7 @@ function ResultTable({
   watched?: string;
   applyingKey: string | null;
   onApply: (item: RealityScanResult) => void;
+  onMark: (item: RealityScanResult) => void;
   onReorder: (from: number, to: number) => void;
 }) {
   const { t } = useTranslation("reality-scan");
@@ -1331,15 +1492,24 @@ function ResultTable({
                     </div>
                   </TableCell>
                   <TableCell>
-                    <Button
-                      disabled={applyingKey !== null}
-                      onClick={() => onApply(item)}
-                      size="sm"
-                    >
-                      {applyingKey?.endsWith(`:${name}`)
-                        ? t("results.applying", "应用中…")
-                        : t("results.apply", "应用")}
-                    </Button>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        disabled={applyingKey !== null}
+                        onClick={() => onApply(item)}
+                        size="sm"
+                      >
+                        {applyingKey?.endsWith(`:${name}`)
+                          ? t("results.applying", "应用中…")
+                          : t("results.apply", "应用")}
+                      </Button>
+                      <Button
+                        onClick={() => onMark(item)}
+                        size="sm"
+                        variant="outline"
+                      >
+                        {t("unreachable.mark", "国内无法访问")}
+                      </Button>
+                    </div>
                   </TableCell>
                 </TableRow>
               );

@@ -64,6 +64,7 @@ export interface RealityScanServerConfig {
   cooldown_hours: number;
   result_order: string[];
   custom_domains: string[];
+  unreachable_domains: string[];
   applied?: RealityScanApplied;
 }
 
